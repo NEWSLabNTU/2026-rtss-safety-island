@@ -19,3 +19,29 @@ priority_assignment: manual
 supervision:
   tick: 1ms
   switch: 1ms
+
+# How the board realizes the contract's supervision (rlm v0.3.34 moved these
+# keys out of the contract). Every supervised bound is watched by the
+# island supervisor's timer; a reaction that took over loses the plant back
+# after 3 silent periods (CONFIG_ISLAND_SUPERVISOR_RESUME_PERIODS). The
+# emergency stop's early check is ISLAND_SUPERVISOR_EMERGENCY_RESPONSE_MS
+# 1319 and ISLAND_SUPERVISOR_EMERGENCY_DROP_MM_S 250.
+realization:
+  nodes:
+    mrm_comfortable_stop_operator:
+      supervise:
+        paths.operate.safe_state.settle:
+          mechanism: timer
+          resume: { after: 3 periods }
+    mrm_emergency_stop_operator:
+      supervise:
+        paths.on_timer.safe_state.settle:
+          mechanism: timer
+          early: { within: 1319ms, decrease: 0.25 m/s }
+          resume: { after: 3 periods }
+    mrm_handler:
+      supervise:
+        paths.call_mrm.max_latency:
+          mechanism: timer
+          resume: { after: 3 periods }
+      fault_reaction: { operation_mode_availability: { mechanism: application } }

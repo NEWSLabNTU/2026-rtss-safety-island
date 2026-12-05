@@ -40,3 +40,29 @@ overrides:
 supervision:
   tick: 1ms
   switch: 1ms
+
+# How this target realizes the contract's supervision (rlm v0.3.34 moved
+# these keys out of the contract). Each detecting subscriber checks its
+# input's age on its own tick; the steering-hold operator's settle is
+# supervised by a timer that also checks the early speed decrease.
+realization:
+  nodes:
+    si_safety_gateway:
+      fault_reaction: { trajectory: { mechanism: application } }
+    si_hpc_supervisor:
+      fault_reaction: { heartbeat: { mechanism: application } }
+    si_state_machine:
+      fault_reaction:
+        odd_verdict: { mechanism: application }
+        fallback_availability: { mechanism: application }
+    control_command_gate:
+      fault_reaction: { main_control: { mechanism: application } }
+    si_corridor_monitor:
+      fault_reaction: { lane_boundaries: { mechanism: application } }
+    si_radar_guard:
+      fault_reaction: { radar_tracks: { mechanism: application } }
+    mrm_steering_hold_stop_operator:
+      supervise:
+        paths.on_timer.safe_state.settle:
+          mechanism: timer
+          early: { within: 1500ms, decrease: 1 m/s }

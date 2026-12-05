@@ -112,7 +112,7 @@ version: 1
 use:
   vehicle.braking: "^1"
   # The integrity profile (phase10-A4): ISO 26262's scale, by name and
-  # version; see the note above `acknowledged:`.
+  # version; see the note above `deviations:`.
   iso26262: "^1"
 
 # The ODD speed bound (30 km/h, decision 2), read by both hazards'
@@ -178,7 +178,7 @@ let:
 #     src/autoware_mrm_handler/config/mrm_handler.param.yaml. That parameter
 #     IS the detector: the handler treats the availability stream as lost
 #     once it has been silent for half a second. It is restated below as
-#     `max_age: 500ms` with `mechanism: application` on the subscriber: a
+#     `max_age: 500ms`, realized as `mechanism: application` (the board's platform file): a
 #     staleness bound the handler checks on its own tick, which is what the
 #     code does. It is not a DDS lease (no `liveliness`/`lease_duration` on
 #     either side since phase9-W6; see the subscriber). Note what does NOT count: the
@@ -406,14 +406,14 @@ let:
 # true.
 #
 #   warning[reaction-unguarded], once per hazard: each reaction ends at an
-#     `external: sub` topic and nothing subscribes to it with an
-#     `on_violation`. Not fixable from inside the island: the only thing that
+#     `external: sub` topic and nothing subscribes to it with a
+#     `fault_reaction`. Not fixable from inside the island: the only thing that
 #     could notice a STALLED manoeuvre is Autoware proper. Who watches the
 #     watcher is a real open question here, and the honest answer is
 #     "something outside this image, and it is not declared anywhere yet".
-#     Silencing it would be worse than carrying it, so it is acknowledged
-#     (root `acknowledged:` below, play_launch 0.20.2), not removed: the
-#     checker still prints it, counted as acknowledged, with that reason.
+#     Silencing it would be worse than carrying it, so it is recorded
+#     as a deviation (root `deviations:` below), not removed: the
+#     checker still prints it, counted as deviated, with that reason.
 #
 #   info[path-exclusion]: `on_timer` may wait up to 149 ms for `call_mrm`
 #     and `driver_exit`, because every path of a node is assumed to
@@ -452,7 +452,7 @@ let:
 # CHECKER STILL COMPLAINS ABOUT" above): each reaction ends at an
 # `external: sub` topic, and only something outside this image could notice
 # a stalled manoeuvre.
-acknowledged:
+deviations:
   - rule: reaction-unguarded
     at: hazards.hpc_loss.leaves
     reason: >-
@@ -599,8 +599,8 @@ modes:
     description: the driver is asked to take over; the ADS keeps driving
     requires: [hpc_alive]
     reaction: island.tor
-    min_dwell: { duration: 10s, param: mrm_handler.takeover_request_timeout, source: requirement }
-    exit: { holds: driver_took_over, to: manual }
+    dwell: { min: 10s, param: mrm_handler.takeover_request_timeout, source: requirement }
+    transitions: [{ to: manual, guard: { holds: driver_took_over } }]
   comfortable_stop:
     description: in-lane stop by the HPC's planner at the operator's request
     requires: [hpc_alive]   # the HPC's planner executes the stop
@@ -640,7 +640,7 @@ nodes:
       # handler's release jitter and the transport, which no key bounds. On
       # an image that supervises a deadline, a server with no such bound is
       # refused at build.
-      operate: { min_interarrival: 50ms }
+      operate: { arrival_curve: { min_interarrival: 50ms } }
     paths:
       # `onTimer` -> `publishStatus()`. The velocity-limit publishers are not
       # here: they fire on an operate/cancel service transition, not on the
@@ -693,9 +693,7 @@ nodes:
             # below) + its settle 4484.33 = 26306.33 ms of the 30 s FTTI.
             supervise:
               enters: emergency_stop
-              mechanism: timer
               observes: { input: mrm_handler/kinematic_state }
-              resume: { after: 3 periods }
     pub:
       # Both are TRANSIENT_LOCAL in the source (QoS(1).transient_local()): a
       # velocity limit is latched so a late planner still sees it. Stated
@@ -720,7 +718,7 @@ nodes:
     srv:
       # Requests as for the comfortable operator's `operate` above: one per
       # `call_mrm` release at most (10 Hz), stated at half its period.
-      operate: { min_interarrival: 50ms }
+      operate: { arrival_curve: { min_interarrival: 50ms } }
     paths:
       # `onTimer` -> `publishControlCommand()` + `publishStatus()`.
       on_timer:
@@ -813,16 +811,13 @@ nodes:
             # ISLAND_SUPERVISOR_EMERGENCY_DROP_MM_S 250.
             supervise:
               reaction: island.floor_override
-              mechanism: timer
               observes: { input: mrm_handler/kinematic_state }
-              early: { within: 1319ms, decrease: 0.25 m/s }
-              resume: { after: 3 periods }
     sub:
       # Cached in onControlCommand and read on the timer as the ramp seed: a
-      # read-latest input, not a trigger. `state: true` says so; without it
+      # read-latest input, not a trigger. `sampled: true` says so; without it
       # the checker's state-consistency rule warns that the subscriber is
       # neither a path trigger nor state.
-      control_cmd: { min_rate: 30Hz, qos: { depth: 1 }, state: true }
+      control_cmd: { min_rate: 30Hz, qos: { depth: 1 }, sampled: true }
     pub:
       # VOLATILE, stated: the source uses the default profile. See the note
       # on mrm_handler's pub block for why an unstated durability is not read
@@ -970,7 +965,7 @@ nodes:
           # loses it back after 3 silent periods (`resume:`, see the
           # floor's supervise): its overrun rows carry the 102 ms gap,
           # hpc_loss 5481.67 of 10 s, odd_exit 15230.67 of 30 s.
-          supervise: { enters: emergency_stop, mechanism: timer, resume: { after: 3 periods } }
+          supervise: { enters: emergency_stop }
         # The client calls to the operators are named in `output` so the
         # reaction walk can follow the service edges (phase 82). The safe
         # states are declared on the operators, whose outputs command the
@@ -978,7 +973,7 @@ nodes:
       # THE EXIT (phase8-W7). The driver's MANUAL, taken on the handler's own
       # control_mode input and answered on the takeover-request state, again
       # on a tick. Declaring it is what makes the image trace the take
-      # (TAKE_MRM_HANDLER_CONTROL_MODE) and what `mode-exit-unwired` checks.
+      # (TAKE_MRM_HANDLER_CONTROL_MODE) and what `transition-unwired` checks.
       # 149 ms on the board (phase8-W30; 100 until then) = tick 118 + work
       # 31, the two on-island terms of `call_mrm` above: the path starts at
       # the island's take, so the link is not in it. Observed take of MANUAL
@@ -997,7 +992,7 @@ nodes:
                 work: { max: 25.04ms, n: 13 }
     sub:
       # `max_age` is `timeout_operation_mode_availability: 0.5` from this
-      # node's own parameter file. `on_violation` is what makes this
+      # node's own parameter file. `fault_reaction` is what makes this
       # subscriber a DETECTOR rather
       # than a consumer that happens to have a rate wish: without it the
       # hazards above have nothing watching their guard, and the checker
@@ -1033,11 +1028,10 @@ nodes:
         # `call_mrm`.
         link: gate_availability
         qos: { depth: 1 }
-        on_violation:
+        fault_reaction:
           # `reported` since phase8-W7: the handler also reacts to the VALUE
           # (isAvailableCurrentOperationMode()), which is odd_exit.
           on: [omission, reported]
-          mechanism: application
           reaction: call_mrm
           within: { duration: 149ms, source: derived }   # the reaction path's own budget (`reaction-within`)
       # The comfortable settle's supervision sees standstill here
@@ -1061,8 +1055,8 @@ nodes:
       # the least gap is stated, at half the tick's period: release jitter
       # (6 ms on the 30 Hz tick) and the transport can bunch two arrivals,
       # and no key bounds that.
-      comfortable_stop_status: { min_rate: 9Hz, min_interarrival: 50ms, qos: { depth: 1 } }
-      emergency_stop_status: { min_rate: 9Hz, min_interarrival: 15ms, qos: { depth: 1 } }
+      comfortable_stop_status: { min_rate: 9Hz, arrival_curve: { min_interarrival: 50ms }, qos: { depth: 1 } }
+      emergency_stop_status: { min_rate: 9Hz, arrival_curve: { min_interarrival: 15ms }, qos: { depth: 1 } }
       # Latched, published on CHANGE by default_adapi: no rate is claimed.
       # TRANSIENT_LOCAL as upstream since phase8-W14 (nano-ros phase-473 W2
       # serves a transient-local subscription from the publisher's cache), so

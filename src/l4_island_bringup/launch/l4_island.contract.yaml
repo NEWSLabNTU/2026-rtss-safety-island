@@ -36,7 +36,7 @@
 # must agree are marked "MUST MATCH".
 
 version: 1
-rlm: ">=v0.3.18"     # + requires_lost, dwell range, exit to a level, within, read predicate values
+rlm: ">=v0.3.34"     # transitions, dwell, requires { lost }, fault_reaction, sampled; realization in the platform file
 
 use:
   vehicle.braking: "^1"
@@ -53,11 +53,11 @@ let:
 # ACKNOWLEDGED: findings read and kept, each with its reason. Each is a fact
 # outside this model (the CANHUB and the actuator gateway are other models),
 # not a checker limit.
-acknowledged:
+deviations:
   # The island's reactions end at operator outputs; what notices a stalled
   # manoeuvre is N9 on the vehicle's response (the floor's settle
   # supervision below) and, outside this image, the CANHUB and the actuator
-  # gateway's own timeout. Neither is a subscriber with an `on_violation`
+  # gateway's own timeout. Neither is a subscriber with a `fault_reaction`
   # on these topics, and the CANHUB is another model.
   - rule: reaction-unguarded
     at: hazards.hpc_loss.leaves
@@ -120,7 +120,7 @@ capabilities:
   # window.
   # N3 hands authority back (IslandState.authority = AUTHORITY_HPC) once N2
   # has re-qualified the HPC; N7, which implements B2, takes the island
-  # state on its path trigger (mode-exit-unwired).
+  # state on its path trigger (transition-unwired).
   hpc_requalified:
     of: [/si/out/state]
     when: { field: authority, not_equals: AUTHORITY_HPC }
@@ -146,28 +146,27 @@ modes:
     # N3's parameter. A LEAST time in the grammar: the level below starts no
     # sooner. The RFC's T_odd is a deadline that N19 may shorten per
     # situation (T_odd < t_margin - t_pullover); the grammar has no deadline form.
-    min_dwell: { duration: 10s, param: si_state_machine.t_odd, source: requirement }
+    dwell: { min: 10s, param: si_state_machine.t_odd, source: requirement }
     # The upward exit: the acceptance test holds, the ADS drives again.
-    exit: { holds: odd_accepted, to: ads_active }
+    transitions: [{ to: ads_active, guard: { holds: odd_accepted } }]
 
   lane_keep_hold:       # B2
     description: >-
       the HPC is lost; the island steers and brakes, holds the lane on the
       camera corridor at v_hold, and waits T_hold for the HPC to return
-    requires: [camera_lanes]
+    requires: [camera_lanes, { lost: hpc_alive }, { lost: hpc_commands }]
     # m1g: B2 exists only once the HPC is lost (heartbeat or commands): a
     # hazard that leaves the HPC running goes from B1 to B3.
-    requires_lost: [hpc_alive, hpc_commands]
     reaction: island.b2_hold
     # T_hold: 8-15 s per ODD class (open decision 14). 8 s is promised; the
     # levels below are charged 15 s.
-    min_dwell: { duration: { min: 8s, max: 15s }, param: si_state_machine.t_hold, source: requirement }
+    dwell: { min: 8s, max: 15s, param: si_state_machine.t_hold, source: requirement }
     # The island takes authority within 70 ms of losing the HPC (section
     # 9.2): fault to the island steering (B2's settle, its first command out).
     within: { duration: 70ms, source: requirement }
     # The only reversible authority transfer (section 3.1 B2): back to B1 at
     # CONSTRAIN, a re-entry of the level above.
-    exit: { holds: hpc_requalified, to: odd_degrade }
+    transitions: [{ to: odd_degrade, guard: { holds: hpc_requalified } }]
     # Camera lost mid-B2: B4 at once (section 3.1 B2 "Failure"). The
     # camera_loss hazard enters this mode; pull_over needs the camera too and
     # is skipped.
@@ -307,14 +306,14 @@ hazards:
 independence:
   # P0 arbiter, P2 sensing, P3 nominal control: three cores.
   - of: [control_command_gate, si_safety_world_model, trajectory_follower]
-    not_sharing: [cpus]
+    coupling_factors: [cpus]
   # The fallback controller does not share the nominal controller's core
   # (COM/MON-style separation of the two tiers).
   - of: [pure_pursuit, trajectory_follower]
-    not_sharing: [cpus]
+    coupling_factors: [cpus]
   # The HPC supervisor is not on the core of what it would have to survive.
   - of: [si_hpc_supervisor, trajectory_follower]
-    not_sharing: [cpus]
+    coupling_factors: [cpus]
 
 # supervision: { tick, switch } is in l4_island.system.posix.yaml beside this file
 # (rlm v0.3.22: a fact of the target, not of the contract).
@@ -329,7 +328,8 @@ independence:
 # driver has no PTP clock, so the island has no time base shared with the
 # HPC. Every `max_age` on this link is therefore judged on the island's own
 # clock: the time since the last arrival, checked by the receiving node on
-# its own tick (`mechanism: application`), which needs no sender stamp.
+# its own tick (`mechanism: application`, in the platform file), which
+# needs no sender stamp.
 # gPTP, once available, is latency evidence, not a safety mechanism.
 links:
   hpc_tsn:
@@ -359,9 +359,8 @@ nodes:
         link: hpc_tsn
         qos: { depth: 1 }
         max_age: { duration: 300ms, param: trajectory_age_limit, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [late, repetition, resequencing, insertion]
-          mechanism: application
           reaction: verify_trajectory
           within: { duration: 1ms, source: requirement }
     pub:
@@ -385,9 +384,8 @@ nodes:
         link: hpc_tsn
         qos: { depth: 1 }
         max_age: { duration: 30ms, param: heartbeat_timeout, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission]
-          mechanism: application
           reaction: declare_hpc_lost
           within: { duration: 2ms, source: requirement }
     pub:
@@ -407,7 +405,7 @@ nodes:
         max_latency: { duration: 1ms, source: requirement }
     sub:
       hpc_liveness: { min_rate: 100Hz, qos: { depth: 1 } }
-      e2e_event: { qos: { depth: 4 }, min_interarrival: 10ms }
+      e2e_event: { qos: { depth: 4 }, arrival_curve: { min_interarrival: 10ms } }
       corridor_state: { min_rate: 20Hz, qos: { depth: 1 } }
       radar_state: { min_rate: 20Hz, qos: { depth: 1 } }
     pub:
@@ -454,9 +452,8 @@ nodes:
       odd_verdict:
         min_rate: 5Hz
         qos: { depth: 1 }
-        on_violation:
+        fault_reaction:
           on: [reported]
-          mechanism: application
           reaction: on_odd_verdict
           within: { duration: 2ms, source: requirement }
       # The refuge function's detector (mode-requires-unguarded): N18's
@@ -465,9 +462,8 @@ nodes:
         min_rate: 2Hz
         qos: { depth: 1 }
         max_age: { duration: 1500ms, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission, reported]
-          mechanism: application
           reaction: on_fallback
           within: { duration: 2ms, source: requirement }
     pub:
@@ -488,7 +484,7 @@ nodes:
         output: [command_mode_request]
         max_latency: { duration: 2ms, source: requirement }
     sub:
-      command_mode_availability: { qos: { depth: 1 }, min_interarrival: 10ms }
+      command_mode_availability: { qos: { depth: 1 }, arrival_curve: { min_interarrival: 10ms } }
     pub:
       command_mode_request: { aperiodic: true }
 
@@ -504,8 +500,8 @@ nodes:
         output: [source_select]
         max_latency: { duration: 2ms, source: requirement }
     sub:
-      command_mode_request: { qos: { depth: 1 }, min_interarrival: 10ms }
-      source_status: { qos: { depth: 1, durability: transient_local }, state: true }
+      command_mode_request: { qos: { depth: 1 }, arrival_curve: { min_interarrival: 10ms } }
+      source_status: { qos: { depth: 1, durability: transient_local }, sampled: true }
 
   # I1 control_command_gate: R6's single actuation authority, structured as
   # Autoware 2.0.0 builds it (src/control_command_gate.cpp,
@@ -523,7 +519,7 @@ nodes:
       rate: { type: double }
     srv:
       # One client, the switcher, one request per mode change.
-      source_select: { min_interarrival: 10ms }
+      source_select: { arrival_curve: { min_interarrival: 10ms } }
     paths:
       on_timer:
         trigger: { timer: { rate: $(param rate) Hz } }
@@ -579,9 +575,8 @@ nodes:
         # Two MPC periods (2 x 33.3 ms), allocated. Judged by the gate on its
         # `rate` tick; that tick is in select_fallback's budget.
         max_age: { duration: 67ms, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission, late]
-          mechanism: application
           reaction: select_fallback
           within: { duration: 31ms, source: requirement }
       fallback_control: { min_rate: 50Hz, qos: { depth: 1 } }
@@ -603,7 +598,7 @@ nodes:
         output: [actuation]
         max_latency: { duration: 2ms, source: requirement }
     sub:
-      control: { min_rate: 30Hz, qos: { depth: 1 }, state: true }
+      control: { min_rate: 30Hz, qos: { depth: 1 }, sampled: true }
     pub:
       actuation: { min_rate: 100Hz }
 
@@ -633,12 +628,10 @@ nodes:
             # gate's built-in stop and section 8.5's fault line; our CANHUB).
             supervise:
               reaction: island.actuator_line
-              mechanism: timer
               observes: { input: si_actuator_supervisor/velocity_status }
-              early: { within: 1500ms, decrease: 1 m/s }
     sub:
-      trigger: { qos: { depth: 1 }, state: true }
-      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, state: true }
+      trigger: { qos: { depth: 1 }, sampled: true }
+      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, sampled: true }
     pub:
       control: { min_rate: 30Hz }
 
@@ -681,8 +674,8 @@ nodes:
           settle: { duration: 65s, source: requirement }
     sub:
       behaviour: { min_rate: 100Hz, qos: { depth: 1 } }
-      safety_world: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
-      refuge_plan: { min_rate: 2Hz, qos: { depth: 1 }, state: true }
+      safety_world: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
+      refuge_plan: { min_rate: 2Hz, qos: { depth: 1 }, sampled: true }
     pub:
       hold_reference: { min_rate: 50Hz }
       pullover_reference: { min_rate: 50Hz }
@@ -725,8 +718,8 @@ nodes:
         output: [fallback_availability, refuge_plan]
         max_latency: { duration: 10ms, source: requirement }
     sub:
-      refuge: { min_rate: 2Hz, link: hpc_tsn, qos: { depth: 1 }, state: true }
-      safety_world: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
+      refuge: { min_rate: 2Hz, link: hpc_tsn, qos: { depth: 1 }, sampled: true }
+      safety_world: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
     pub:
       fallback_availability: { min_rate: 2Hz }
       refuge_plan: { min_rate: 2Hz }
@@ -739,10 +732,10 @@ nodes:
         output: [control]
         max_latency: { duration: 5ms, source: requirement }
     sub:
-      trajectory: { min_rate: 10Hz, qos: { depth: 1 }, state: true }
-      hold_reference: { min_rate: 50Hz, qos: { depth: 1 }, state: true }
-      pullover_reference: { min_rate: 10Hz, qos: { depth: 1 }, state: true }
-      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, state: true }
+      trajectory: { min_rate: 10Hz, qos: { depth: 1 }, sampled: true }
+      hold_reference: { min_rate: 50Hz, qos: { depth: 1 }, sampled: true }
+      pullover_reference: { min_rate: 10Hz, qos: { depth: 1 }, sampled: true }
+      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, sampled: true }
     pub:
       control: { min_rate: 50Hz }
 
@@ -761,9 +754,8 @@ nodes:
         # N17's debounce (open decision 15; 60-150 ms is the plausible range):
         # three camera periods.
         max_age: { duration: 150ms, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission, reported]
-          mechanism: application
           reaction: declare_corridor_lost
           within: { duration: 5ms, source: requirement }
     pub:
@@ -804,7 +796,7 @@ nodes:
         output: [lane_boundaries]
         max_latency: { duration: 20ms, source: requirement }
     sub:
-      camera: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
+      camera: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
     pub:
       lane_boundaries: { min_rate: 20Hz }
 
@@ -820,9 +812,8 @@ nodes:
         min_rate: 20Hz
         qos: { depth: 1 }
         max_age: { duration: 150ms, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission]
-          mechanism: application
           reaction: declare_radar_lost
           within: { duration: 5ms, source: requirement }
     pub:
@@ -837,8 +828,8 @@ nodes:
         output: [safety_world]
         max_latency: { duration: 20ms, source: requirement }
     sub:
-      lane_boundaries: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
-      radar_state: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
+      lane_boundaries: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
+      radar_state: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
     pub:
       safety_world: { min_rate: 20Hz }
 
@@ -851,9 +842,9 @@ nodes:
         output: [odd_verdict]
         max_latency: { duration: 20ms, source: requirement }
     sub:
-      odd_status: { min_rate: 10Hz, link: hpc_tsn, qos: { depth: 1 }, state: true }
-      radar_state: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
-      lane_boundaries: { min_rate: 20Hz, qos: { depth: 1 }, state: true }
+      odd_status: { min_rate: 10Hz, link: hpc_tsn, qos: { depth: 1 }, sampled: true }
+      radar_state: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
+      lane_boundaries: { min_rate: 20Hz, qos: { depth: 1 }, sampled: true }
     pub:
       odd_verdict: { min_rate: 5Hz }
 
@@ -870,8 +861,8 @@ nodes:
         output: [control]
         max_latency: { duration: 25ms, source: requirement }
     sub:
-      trajectory: { min_rate: 10Hz, qos: { depth: 1 }, state: true }
-      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, state: true }
+      trajectory: { min_rate: 10Hz, qos: { depth: 1 }, sampled: true }
+      kinematic_state: { min_rate: 50Hz, qos: { depth: 1 }, sampled: true }
     pub:
       control: { min_rate: 30Hz }
 

@@ -14,3 +14,11 @@ overrides:
   hpc_trajectory_conditioner: { cpus: [0, 1, 2, 3, 4, 5] }
   hpc_refuge_publisher: { cpus: [0, 1, 2, 3, 4, 5] }
   hpc_island_state_client: { cpus: [0, 1, 2, 3, 4, 5] }
+
+# How this target realizes the contract's supervision (rlm v0.3.34 moved
+# these keys out of the contract). The island-state client checks the
+# reply's age on its own tick.
+realization:
+  nodes:
+    hpc_island_state_client:
+      fault_reaction: { island_state: { mechanism: application } }

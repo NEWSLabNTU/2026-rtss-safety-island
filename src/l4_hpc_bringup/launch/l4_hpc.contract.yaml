@@ -11,13 +11,13 @@
 # FTTIs are ILLUSTRATIVE: the HARA owns them.
 
 version: 1
-rlm: ">=v0.3.13"
+rlm: ">=v0.3.34"     # fault_reaction, sampled, arrival_curve; realization in the platform file
 
 use:
   iso26262: "^1"
 
 # ACKNOWLEDGED: a fact outside this model, with its reason.
-acknowledged:
+deviations:
   # H6's reaction ends at the HPC's command mode decider, which is Autoware's
   # and not in this contract; what notices a stalled HPC MRM is the
   # vehicle's own stop on a silent command (outside this model).
@@ -32,7 +32,7 @@ acknowledged:
 # l4_hpc.system.posix.yaml's CPU sets.
 independence:
   - of: [hpc_heartbeat, velocity_smoother]
-    not_sharing: [process, cpus]
+    coupling_factors: [process, cpus]
 
 # The island link seen from the HPC: TSN, zenoh, no clock shared with the
 # island (the island's S32 NETC Zephyr driver has no PTP clock). Every
@@ -140,9 +140,8 @@ nodes:
         qos: { depth: 1 }
         # MUST MATCH l4_island.contract.yaml: /si/out/state on_silence 100ms.
         max_age: { duration: 100ms, source: requirement }
-        on_violation:
+        fault_reaction:
           on: [omission]
-          mechanism: application
           reaction: relay
           within: { duration: 2ms, source: requirement }
     pub:
