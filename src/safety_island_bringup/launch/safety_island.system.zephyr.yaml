@@ -20,10 +20,11 @@ supervision:
   tick: 1ms
   switch: 1ms
 
-# How the board realizes the contract's supervision (rlm v0.3.34 moved these
-# keys out of the contract). Every supervised bound is watched by the
-# island supervisor's timer; a reaction that took over loses the plant back
-# after 3 silent periods (CONFIG_ISLAND_SUPERVISOR_RESUME_PERIODS). The
+# How the board realizes the contract's supervision and reservations (rlm
+# v0.3.34 and v0.3.35 moved these keys out of the contract). Every
+# supervised bound is watched by the island supervisor's timer; a reaction
+# that took over loses the plant back after 3 silent periods
+# (CONFIG_ISLAND_SUPERVISOR_RESUME_PERIODS). The
 # emergency stop's early check is ISLAND_SUPERVISOR_EMERGENCY_RESPONSE_MS
 # 1319 and ISLAND_SUPERVISOR_EMERGENCY_DROP_MM_S 250.
 realization:
@@ -45,3 +46,8 @@ realization:
           mechanism: timer
           resume: { after: 3 periods }
       fault_reaction: { operation_mode_availability: { mechanism: application } }
+      # operation_mode_state is latched and changes without a least gap, so
+      # its callback is served: 2 ms per 100 ms (rlm v0.3.35 moved one
+      # input's reservation here from the contract).
+      reservations:
+        sub.operation_mode_state: { budget: 2ms, period: 100ms }
