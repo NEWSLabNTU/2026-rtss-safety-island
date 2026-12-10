@@ -285,3 +285,6 @@ arm_on_call = true
 timer_every = 10
 takes = true
 callbacks = true
+
+[image.zephyr.knobs.violation]
+drain_report = false

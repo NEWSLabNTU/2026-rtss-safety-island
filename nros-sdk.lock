@@ -26,23 +26,36 @@ sha256 = "ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb"
 commit = "05b3c9eda50a389cbcc197c24eb0e9743344cd92"
 origin = "checkout"
 
+[source.zenoh-pico]
+commit = "9cec430c55dd54990066ab8919e1552662b9ba48"
+origin = "store"
+
 [west.cmsis]
-revision = "4b96cbb174678dcd3ca86e11e1f24bc5f8726da0"
+revision = "512cc7e895e8491696b61f7ba8066b4a182569b8"
+
+[west.cmsis_6]
+revision = "30a859f44ef8ab4dc8f84b03ed586fd16ccf9d74"
+
+[west.hal_espressif]
+revision = "b7953b8019361d09e613f7011d2ccc41b984d087"
+
+[west.hal_nxp]
+revision = "2c2f28ac333e995d7279777409817c4b4f92c1ec"
 
 [west.hal_rpi_pico]
 revision = "fba7162cc7bee06d0149622bbcaac4e41062d368"
 
 [west.lang-rust]
-revision = "404fcefdbab0f2711cd342a1fab9d2eda52a1ba9"
+revision = "a763400f31e92994d5c5aa0836346e19048f5bde"
 
 [west.mbedtls]
-revision = "be1dd5b11d8f59af0ab0995985e348a429999013"
+revision = "a3e190fe44c78d1ba67f55979e1257328cc7d0d8"
 
 [west.mcuboot]
-revision = "6127fc06a54d7a364626a96a33ae652703b505e4"
+revision = "ee39e2d694bd827ffd1bebbce2f571a9154e6ec2"
 
 [west.picolibc]
-revision = "764ef4e401a8f4c6a86ab723533841f072885a5b"
+revision = "01254932e8e81085817ed61fd858648584ffe37c"
 
 [west.stm32]
 revision = "0657d9f97d973542e438f628a704f5d8ea0cdef5"

@@ -1,4 +1,6 @@
 build*/
+# build-zephyr, build-qemu, build-board: links to `nros build`'s build dirs
+/build-*
 generated/
 tmp/
 *.log

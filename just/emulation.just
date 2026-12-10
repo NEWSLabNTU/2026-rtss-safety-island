@@ -26,17 +26,19 @@ QEMU_ROUTER_PORT := env("NROS_QEMU_ROUTER_PORT", "7449")
 #
 # The gate image is `nros build qemu` ([image.qemu]: nano-ros's
 # mps2-an385-zephyr board, rmw zenoh, the qemu-ethernet transport as its
-# os_config), on the board's Zephyr line (4.4) through --zephyr-workspace:
-# the image cannot state its line, and nano-ros would take 3.7 first.
-# build-qemu is a link to nano-ros's build dir. A VARIANT (QEMU_LINK
+# os_config), on the 3.7 LTS line, the first the board descriptor lists. It
+# used to build on the board's line (4.4); an image cannot state its line,
+# and once its build dir is configured on 4.4 through --zephyr-workspace,
+# every `nros configure` (just sync) refuses it as built against "a
+# different Zephyr tree". build-qemu is a link to nano-ros's build dir. A VARIANT (QEMU_LINK
 # qemu-serial, EXTRA_CONF_FILE, the CONFIG_* triage env vars, another
 # QEMU_BUILD_DIR: trace-qemu-build) is the same image driven by west directly
 # into its own dir, as board-build's variants are.
 qemu-build: sync
     #!/usr/bin/env bash
     set -e
-    # The board's Zephyr line (4.4): workspace, py3.12 venv, SDK and ROS.
-    source scripts/board-env.sh 4.4
+    # The 3.7 line: workspace, SDK and ROS (for the variant's west road).
+    source scripts/board-env.sh 3.7
     # Triage lever, as board-build's: an env var named like a Kconfig symbol
     # overrides it for ONE build without editing a tracked file. Unset ones
     # are not passed. (ZPICO_* cargo knobs reach build.rs from the env as is.)
@@ -65,7 +67,7 @@ qemu-build: sync
             echo "qemu-build:   QEMU_BUILD_DIR={{QEMU_BUILD_DIR}} names a variant, which needs a link, a conf or an override" >&2
             exit 2
         fi
-        nros build qemu --zephyr-workspace "$ISLAND_ZEPHYR_WS" 2>&1 | tee {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.build.log
+        nros build qemu 2>&1 | tee {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.build.log
         ln -sfn build/zephyr-zenoh/safety_island_bringup__qemu_west build-qemu
         echo "qemu-build: build-qemu -> $(readlink build-qemu)"
     else
@@ -128,7 +130,7 @@ qemu-build: sync
 qemu-size:
     #!/usr/bin/env bash
     set -e
-    source scripts/board-env.sh 4.4
+    source scripts/board-env.sh 3.7
     if [ ! -f "{{QEMU_BUILD_DIR}}/build.ninja" ]; then
         echo "qemu-size: no configured build at {{QEMU_BUILD_DIR}}; run 'just qemu-build'" >&2
         exit 1
