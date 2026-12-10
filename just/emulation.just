@@ -23,55 +23,71 @@ QEMU_LOG_DIR := "build/emulation"
 QEMU_ROUTER_PORT := env("NROS_QEMU_ROUTER_PORT", "7449")
 
 # Build the island for QEMU mps2/an385 (zenoh over UART1, or the LAN9118).
+#
+# The gate image is `nros build qemu` ([image.qemu]: nano-ros's
+# mps2-an385-zephyr board, rmw zenoh, the qemu-ethernet transport as its
+# os_config), on the board's Zephyr line (4.4) through --zephyr-workspace:
+# the image cannot state its line, and nano-ros would take 3.7 first.
+# build-qemu is a link to nano-ros's build dir. A VARIANT (QEMU_LINK
+# qemu-serial, EXTRA_CONF_FILE, the CONFIG_* triage env vars, another
+# QEMU_BUILD_DIR: trace-qemu-build) is the same image driven by west directly
+# into its own dir, as board-build's variants are.
 qemu-build: sync
     #!/usr/bin/env bash
     set -e
-    # The board's Zephyr line (4.4), workspace, venv and SDK, from the nros
-    # store -- the same resolver board-build uses.
-    source scripts/board-env.sh "{{NROS_ROOT}}"
-    export NROS_INTERFACE_SEARCH_PATH=$PWD/src
-    # Capabilities from system.toml, as board-build does.
-    caps="$PWD/build/nros/nros_capabilities.cmake"
-    mkdir -p "$(dirname "$caps")"
-    "{{NROS_ROOT}}/packages/cli/target/release/nros" config show \
-        --workspace "$PWD" --system {{BRINGUP}} --format cmake > "$caps"
-    source "{{NROS_ROOT}}/scripts/lib/zephyr-module.sh"
-    nros_module="$(nros_zephyr_module_root "{{NROS_ROOT}}")"
+    # The board's Zephyr line (4.4): workspace, py3.12 venv, SDK and ROS.
+    source scripts/board-env.sh 4.4
     # Triage lever, as board-build's: an env var named like a Kconfig symbol
     # overrides it for ONE build without editing a tracked file. Unset ones
     # are not passed. (ZPICO_* cargo knobs reach build.rs from the env as is.)
     EXTRA=()
     for k in CONFIG_MAIN_STACK_SIZE \
-             CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE CONFIG_NROS_ZEPHYR_TASK_SLOTS \
              CONFIG_MAX_PTHREAD_MUTEX_COUNT CONFIG_MAX_PTHREAD_COND_COUNT; do
         [ -n "${!k:-}" ] && EXTRA+=("-D${k}=${!k}")
     done
-    # The heap is a nano-ros knob (system.toml's [image.qemu.knobs.zephyr]):
-    # since the pin of phase10-B3 a -DCONFIG_ line for it is refused and the
-    # one-build override is -DNROS_OVERRIDE_ZEPHYR_HEAP_SIZE. The env name
-    # stays, so trace-qemu-build and earlier runbooks keep working.
+    # nano-ros knobs: one-build overrides are -DNROS_OVERRIDE_<KNOB>. The
+    # env names stay, so trace-qemu-build and earlier runbooks keep working.
     [ -n "${CONFIG_NROS_ZEPHYR_HEAP_SIZE:-}" ] && \
-        EXTRA+=("-DNROS_OVERRIDE_ZEPHYR_HEAP_SIZE=${CONFIG_NROS_ZEPHYR_HEAP_SIZE}")
-    [ ${#EXTRA[@]} -gt 0 ] && echo "qemu-build: env overrides -> ${EXTRA[*]}"
-    # nano_ros_DIR is named, not left to the CMakeLists default (the
-    # submodule): with NANO_ROS_ALLOW_EXTERNAL_ROOT=1 NANO_ROS_ROOT=<clone>
-    # the cmake package, the Zephyr module and the CLI then all come from ONE
-    # tree. Without it an external root got the submodule's cmake modules and
-    # the clone's Zephyr module (phase7-W8, testing a nano-ros change before
-    # it merged). With the default root the value is the default, unchanged.
-    # Snippet form, so src/qemu_entry/boards/mps2_an385.conf is applied. No
-    # hal_nxp: this SoC is an ARM CMSDK part, not an NXP one.
+        EXTRA+=("-DNROS_OVERRIDE_MEMORY_HEAP_BYTES=${CONFIG_NROS_ZEPHYR_HEAP_SIZE}")
+    [ -n "${CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE:-}" ] && \
+        EXTRA+=("-DNROS_OVERRIDE_ZEPHYR_TASK_STACK_BYTES=${CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE}")
+    [ -n "${CONFIG_NROS_ZEPHYR_TASK_SLOTS:-}" ] && \
+        EXTRA+=("-DNROS_OVERRIDE_ZEPHYR_TASK_SLOTS=${CONFIG_NROS_ZEPHYR_TASK_SLOTS}")
+    [ -n "${EXTRA_CONF_FILE:-}" ] && EXTRA+=("-DEXTRA_CONF_FILE=$PWD/src/qemu_entry/snippets/{{QEMU_LINK}}/$(ls src/qemu_entry/snippets/{{QEMU_LINK}} | grep '\.conf$' | head -1);$EXTRA_CONF_FILE")
+    [ ${#EXTRA[@]} -gt 0 ] && echo "qemu-build: overrides -> ${EXTRA[*]}"
     # The build log is kept: the linker's region table is in it, and
     # qemu-size reads it from there.
     mkdir -p {{QEMU_LOG_DIR}}
     set -o pipefail
-    west build -b {{QEMU_BOARD}} -S nros-zenoh -S {{QEMU_LINK}} -d {{QEMU_BUILD_DIR}} $PWD/src/qemu_entry -- \
-        -C "$caps" \
-        -Dnano_ros_ROOT={{NROS_ROOT}} \
-        -Dnano_ros_DIR={{NROS_ROOT}} \
-        -DNROS_IMAGE_SYSTEM_DIR=$PWD/src/safety_island_bringup -DNROS_IMAGE=qemu \
-        -DZEPHYR_EXTRA_MODULES="$nros_module" \
-        -DCMAKE_PREFIX_PATH={{NROS_ROOT}} "${EXTRA[@]}" 2>&1 | tee {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.build.log
+    if [ ${#EXTRA[@]} -eq 0 ] && [ "{{QEMU_LINK}}" = qemu-ethernet ]; then
+        if [ "{{QEMU_BUILD_DIR}}" != build-qemu ]; then
+            echo "qemu-build: the gate image builds in nano-ros's build dir, linked as build-qemu;" >&2
+            echo "qemu-build:   QEMU_BUILD_DIR={{QEMU_BUILD_DIR}} names a variant, which needs a link, a conf or an override" >&2
+            exit 2
+        fi
+        nros build qemu --zephyr-workspace "$ISLAND_ZEPHYR_WS" 2>&1 | tee {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.build.log
+        ln -sfn build/zephyr-zenoh/safety_island_bringup__qemu_west build-qemu
+        echo "qemu-build: build-qemu -> $(readlink build-qemu)"
+    else
+        if [ "{{QEMU_BUILD_DIR}}" = build-qemu ]; then
+            echo "qemu-build: a variant needs its own QEMU_BUILD_DIR (build-qemu is the gate image)" >&2
+            exit 2
+        fi
+        # The bare west road (nano-ros book, "Drive west yourself"): the link
+        # snippet, the image's capabilities through `nros config show`, and
+        # nano-ros's CMake package and Zephyr module from the installed SDK.
+        # Snippet form, so src/qemu_entry/boards/mps2_an385.conf is applied.
+        nros_sdk="$(nros locate nano-ros)"
+        caps="$PWD/build/nros/nros_capabilities.cmake"
+        mkdir -p "$(dirname "$caps")"
+        nros config show --workspace "$PWD" --system safety_island_bringup --format cmake > "$caps"
+        west build -b {{QEMU_BOARD}} -S {{QEMU_LINK}} -d {{QEMU_BUILD_DIR}} $PWD/src/qemu_entry -- \
+            -C "$caps" \
+            -Dnano_ros_ROOT="$nros_sdk" \
+            -DNROS_IMAGE_SYSTEM_DIR=$PWD/src/safety_island_bringup -DNROS_IMAGE=qemu \
+            -DNROS_INTERFACE_SEARCH_PATH=$PWD/src \
+            -DZEPHYR_EXTRA_MODULES="$nros_sdk" "${EXTRA[@]}" 2>&1 | tee {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.build.log
+    fi
     # Same refusal as board-build, for the same reason (see the note there):
     # a derived knob that did not ARRIVE is not a derived image.
     #
@@ -80,7 +96,8 @@ qemu-build: sync
     # "red only on the upstream NROS_DERIVED_SUBSCRIBED_TYPE_BOUNDS line
     # (phase-412 W4)"), and a second pass does not converge it. Any OTHER
     # undelivered knob still refuses the image.
-    if ! python3 {{NROS_ROOT}}/scripts/check-knob-delivery.py {{QEMU_BUILD_DIR}} \
+    # nano-ros's checker, from the installed SDK (no `nros` verb runs it).
+    if ! python3 "$(nros locate nano-ros)/scripts/check-knob-delivery.py" {{QEMU_BUILD_DIR}} \
             > {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.knob-delivery.log 2>&1; then
         cat {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.knob-delivery.log
         if grep '^  - ' {{QEMU_LOG_DIR}}/{{QEMU_BUILD_DIR}}.knob-delivery.log \
@@ -111,7 +128,7 @@ qemu-build: sync
 qemu-size:
     #!/usr/bin/env bash
     set -e
-    source scripts/board-env.sh "{{NROS_ROOT}}"
+    source scripts/board-env.sh 4.4
     if [ ! -f "{{QEMU_BUILD_DIR}}/build.ninja" ]; then
         echo "qemu-size: no configured build at {{QEMU_BUILD_DIR}}; run 'just qemu-build'" >&2
         exit 1
@@ -135,11 +152,11 @@ qemu-run secs="40":
     set -euo pipefail
     elf="{{QEMU_BUILD_DIR}}/zephyr/zephyr.elf"
     [ -f "$elf" ] || { echo "qemu-run: no $elf; run 'just qemu-build'" >&2; exit 1; }
-    nros="{{NROS_ROOT}}/packages/cli/target/release/nros"
-    # The nros store's patched QEMU (nros-sdk-index.toml [tool.qemu]); the
-    # distro one is the fallback, and which one ran is printed.
-    qemu_dir="$("$nros" sdk-path qemu --require --index "{{NROS_ROOT}}/nros-sdk-index.toml" 2>/dev/null || true)"
-    qemu="${qemu_dir:+$qemu_dir/bin/}qemu-system-arm"
+    # The nros store's patched QEMU (the SDK index's [tool.qemu]), through
+    # nano-ros's QEMU ladder; the distro one is the fallback, and which one ran
+    # is printed.
+    qemu="$(nros locate tool qemu-system-arm 2>/dev/null || true)"
+    [ -n "$qemu" ] || qemu=qemu-system-arm
     command -v "$qemu" >/dev/null || { echo "qemu-run: no qemu-system-arm (nros setup --tool qemu)" >&2; exit 1; }
     mkdir -p {{QEMU_LOG_DIR}}
     stamp="$(date +%Y%m%dT%H%M%S)"
@@ -154,7 +171,7 @@ qemu-run secs="40":
     set +u; source /opt/ros/humble/setup.bash; set -u
     mon="{{QEMU_LOG_DIR}}/qemu-$stamp.mon"
     # Which transport the image was built with decides how QEMU is wired.
-    if grep -q '^CONFIG_NROS_TRANSPORT_SERIAL=y' {{QEMU_BUILD_DIR}}/zephyr/.config; then
+    if grep -q '^CONFIG_NROS_ZENOH_LINK_SERIAL=y' {{QEMU_BUILD_DIR}}/zephyr/.config; then
         link=serial
     else
         link=ethernet
@@ -221,7 +238,7 @@ qemu-run secs="40":
     # the QEMU monitor, 3 s before the bound, and decoded by nano-ros's reader.
     report="{{QEMU_LOG_DIR}}/qemu-$stamp.boot-report.txt"
     dump="$PWD/{{QEMU_LOG_DIR}}/qemu-$stamp.boot-report.bin"
-    read -r addr len < <(python3 {{NROS_ROOT}}/scripts/read-boot-report.py --addr-only "$elf" 2>/dev/null)
+    read -r addr len < <(python3 "$(nros locate nano-ros)/scripts/read-boot-report.py" --addr-only "$elf" 2>/dev/null)
     ( now=$(date +%s); left=$(( qstart + {{secs}} - 3 - now ))
       sleep $(( left > 0 ? left : 0 ))
       printf 'stop\npmemsave %s %s "%s"\ncont\n' "$addr" "$len" "$dump" \
@@ -246,7 +263,7 @@ qemu-run secs="40":
     echo ""
     echo "qemu-run: console captured in $log"
     if [ -s "$dump" ]; then
-        python3 {{NROS_ROOT}}/scripts/read-boot-report.py "$elf" "$dump" > "$report" 2>&1 || true
+        python3 "$(nros locate nano-ros)/scripts/read-boot-report.py" "$elf" "$dump" > "$report" 2>&1 || true
         echo "qemu-run: boot report ($addr, $len B) decoded into $report:"
         cat "$report"
     else
@@ -342,7 +359,7 @@ renode-run elf="build-board/zephyr/zephyr.elf" secs="40": renode-setup
     echo start | timeout 3 nc -q1 localhost $port >/dev/null || true   # nc does not return on its own here
     echo "renode-run: image $(sha256sum "$elf" | cut -c1-12), bounded to {{secs}} s"
     sleep {{secs}}
-    read -r addr len < <(python3 {{NROS_ROOT}}/scripts/read-boot-report.py --addr-only "$elf" 2>/dev/null)
+    read -r addr len < <(python3 "$(nros locate nano-ros)/scripts/read-boot-report.py" --addr-only "$elf" 2>/dev/null)
     ( echo "sysbus ReadBytes $addr $len"; sleep 2 ) | timeout 6 nc -q3 localhost $port > "$out/renode-$stamp.mon.log" || true
     python3 - "$out/renode-$stamp.mon.log" "$out/renode-$stamp.boot-report.bin" <<'PY'
     import re, sys
@@ -353,7 +370,7 @@ renode-run elf="build-board/zephyr/zephyr.elf" secs="40": renode-setup
     echo "renode-run: console (lpuart0) $log:"
     cat "$log"; echo
     echo "renode-run: boot report ($addr, $len B):"
-    python3 {{NROS_ROOT}}/scripts/read-boot-report.py "$elf" "$out/renode-$stamp.boot-report.bin" 2>&1 \
+    python3 "$(nros locate nano-ros)/scripts/read-boot-report.py" "$elf" "$out/renode-$stamp.boot-report.bin" 2>&1 \
         | tee "$out/renode-$stamp.boot-report.txt" || true
 
 # The FVP rung: is any Arm FVP model on this host?

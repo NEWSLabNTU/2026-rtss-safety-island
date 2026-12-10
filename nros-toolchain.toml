@@ -1,0 +1,16 @@
+# The nano-ros release this project builds with, the way rust-toolchain.toml
+# names a Rust: any installed `nros` runs this release here (`nros pin`), and
+# `just setup-nros` installs it into ~/.nros with that release's own
+# install.sh --version.
+#
+# A dated nightly (tag nros-nightly-<date>), never the rolling `nros-nightly`,
+# whose assets are replaced every night. Nightlies are deleted after about 30
+# days; move the pin before then (`nros pin`, or edit this line).
+#
+# nightly-2026-12-07 (df87d16788) is the first nightly whose launch resolver
+# bundles play_launch 0.44.0 (rlm v0.3.36), the release this repository's
+# contracts and CI pin: nightly-2026-12-06 bundles rlm v0.3.34, which cannot
+# read the realization in the platform files (safety_island.system.zephyr.yaml)
+# and refuses the island's model.
+[toolchain]
+version = "nightly-2026-12-07"

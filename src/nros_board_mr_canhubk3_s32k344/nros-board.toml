@@ -1,0 +1,56 @@
+# nano-ros board descriptor for the NXP MR-CANHUBK344 (S32K344, Cortex-M7).
+#
+# A board nano-ros does not ship is a package in the workspace (nano-ros book,
+# "Name a Zephyr board nano-ros does not ship"): this file says what the board
+# lowers to, the package.xml beside it announces it. The image that names it
+# is `[image.zephyr]` in src/safety_island_bringup/system.toml.
+#
+# Everything the island image needs beyond this (the board conf, the TCM
+# relocation, the transport snippets) stays in the entry package,
+# src/zephyr_entry, which Zephyr reads as the application.
+
+[[board]]
+names = ["mr-canhubk3-s32k344"]
+platform = "zephyr"
+toolchain = "stable"
+entry_kind = "zephyr-staticlib"
+# An empty list is a statement: Zephyr's own IP stack is not a nano-ros choice.
+supported_netstacks = []
+
+[board.zephyr]
+west_board = "mr_canhubk3/s32k344"
+# Zephyr 4.4 (rolling), not the 3.7 LTS native_sim and QEMU build on
+# (docs/roadmap/phase-3-canhubk344-real-silicon.md).
+lines = ["4.4"]
+# The board's vendor HAL. Its devicetree includes
+# <nxp/s32/S32K344-172MQFP-pinctrl.h>, which ships in this module's dts/.
+# nano-ros's west manifest leaves hal_nxp out of its allowlist on purpose and
+# names a downstream (this island) as the one that needs it; `just
+# board-setup` fetches it into the store workspace at the revision that
+# Zephyr asks for.
+modules = ["modules/hal/nxp"]
+
+# Flashed with an MCU-Link (CMSIS-DAP) through pyocd. The board's own
+# board.cmake lists jlink first, so west would pick it by default.
+# Never `pyocd erase --chip` on this part: its pflash region includes the
+# 176 KB reserved for sBAF and HSE firmware.
+[board.flash]
+method = "west"
+runner = "pyocd"
+
+# The console is on lpuart0 once the serial transport moves it off lpuart2
+# (src/zephyr_entry/snippets/island-serial/serial.overlay).
+[board.console]
+kind = "serial"
+
+[board.capabilities]
+heap = true
+atomics = true
+threads = true
+
+[board.net]
+stack = "os"
+links = ["serial", "tcp", "udp"]
+
+[board.provisioning]
+zephyr_line = "4.4"

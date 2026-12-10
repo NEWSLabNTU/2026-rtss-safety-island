@@ -48,7 +48,7 @@ relay in between: on the board (`zephyr_entry`) as a zenoh-pico client over
 the serial link to a gateway router beside Autoware's rmw_zenoh router
 (docs/serial-link.md); on the host (`native_entry`, `native_sim_entry`) on
 Cyclone DDS, the native_sim island's profile compiled in
-(`CONFIG_NROS_CYCLONE_CONFIG_XML`, nano-ros issue 0367). Autoware's stock
+(`[image.native_sim.knobs.cyclonedds] config_xml`, nano-ros issue 0367). Autoware's stock
 MRM nodes are disabled by the demo's overlay, so the island is the only MRM
 path; the demo itself (the L3 container, the acts, the CARLA booth) is
 NEWSLabNTU/rtss-work-2026-demo.
@@ -64,6 +64,7 @@ NEWSLabNTU/rtss-work-2026-demo.
 
 ```
 CMakeLists.txt              nano-ros 3-role workspace root
+nros-toolchain.toml         the nano-ros release this project builds with
 src/
   <vendored msg pkgs>/      verbatim rosidl packages (subset)
   safety_island_msgs/       the L4 island's messages (RFC section 8)
@@ -71,6 +72,9 @@ src/
   safety_island_bringup/    system.toml (the system, its components and every
                             image: zephyr, qemu, native_sim) + launch XML +
                             contract; the only system.toml in the tree
+  nros_board_mr_canhubk3_s32k344/
+                            nano-ros board package for the MR-CANHUBK344
+                            (nano-ros ships no descriptor for it)
   native_entry/             native entry (fast dev loop)
   native_sim_entry/         Zephyr native_sim entry, Cyclone ([image.native_sim])
   qemu_entry/               Zephyr QEMU mps2/an385 entry, zenoh ([image.qemu])
@@ -92,12 +96,13 @@ docs/
 
 - ROS 2 Humble (`.msg` parsing by the codegen, and the host-side tools).
 - Autoware 1.5.0 host install (`/opt/autoware/1.5.0`) (the doctor checks it).
-- nano-ros -- pinned as the `third-party/nano-ros` submodule, which wins
-  over a sibling checkout or an inherited `$NANO_ROS_ROOT` (resolution order
-  in `scripts/env.sh`; an override needs `NANO_ROS_ALLOW_EXTERNAL_ROOT=1`).
-  The submodule commands and the `setup-cli` / `setup-launch-resolve` steps
-  are in [docs/demo-runbook.md](docs/demo-runbook.md), sections 2-3.
-  Provides the `nros` CLI and the cmake package.
+- nano-ros -- an installed SDK, not a checkout: this repository is a nano-ros
+  user project. `nros-toolchain.toml` pins the release (a dated nightly);
+  `just setup-nros` installs it into `~/.nros` with that release's
+  `install.sh --version` and runs `nros setup --workspace .`. Any installed
+  `nros` then runs the pinned release here (`nros pin`). The images are
+  `nros build <image>` (`nros image list`); the Zephyr west workspaces are
+  `just zephyr-setup` (3.7) and `just board-setup` (4.4, with hal_nxp).
 - `just` (task runner), `direnv` (optional but assumed by `.envrc`).
 - play_launch — **installed by `just setup`**, not a manual prerequisite. It
   checks the island's contract; >= 0.44.0 (the CI pin) is required. To install from a source
@@ -115,7 +120,7 @@ NEWSLabNTU/rtss-work-2026-demo (its docs/demo-runbook.md).
 The native island below is the fast development loop.
 
 ```sh
-just setup        # install play_launch, resolve the system model
+just setup        # install nano-ros (the pin) and play_launch, resolve the system model
 just build        # cmake configure + build (native)
 just run          # boot the island against the native board
 ```

@@ -5,7 +5,7 @@
 #   tools/diag/build-diag.sh [CONFIG_X=value ...]
 #   (just board-build-diag [CONFIG_X=value ...])
 #
-# 1. applies nano-ros-diag.patch to the nano-ros submodule and
+# 1. applies nano-ros-diag.patch to the nano-ros checkout ISLAND_NROS_ROOT and
 #    zenoh-pico-diag.patch to its zenoh-pico (both must apply cleanly: a tree
 #    that already carries them is refused, with the command that reverts it)
 # 2. runs `just BOARD_BUILD_DIR=<dir> board-build` with
@@ -45,12 +45,23 @@ set -u
 cd "$(dirname "$0")/../.."
 repo="$PWD"
 E="$repo/tools/diag"
-# This checkout's submodule. Not $NROS_REPO_DIR: inherited, it names whatever
-# checkout the calling shell sourced (a direnv of another worktree), and
-# patching THAT tree is the one thing this must not do. `just
-# board-build-diag` passes the root the justfile resolved (its
-# NANO_ROS_ALLOW_EXTERNAL_ROOT override included) as ISLAND_NROS_ROOT.
-NR="${ISLAND_NROS_ROOT:-$repo/third-party/nano-ros}"
+# The nano-ros tree to patch. This island builds against an INSTALLED nano-ros
+# SDK (nros-toolchain.toml), which is shared by every project on the host and
+# is never patched; nano-ros offers no per-project way to build against a
+# patched copy of itself. So the diag image needs a nano-ros CHECKOUT at the
+# pinned release's commit (`nros version` names it), named on purpose:
+#
+#   ISLAND_NROS_ROOT=/path/to/nano-ros just board-build-diag
+#
+# Not $NROS_REPO_DIR: inherited, it names whatever checkout the calling shell
+# sourced, and patching THAT tree is the one thing this must not do.
+if [ -z "${ISLAND_NROS_ROOT:-}" ]; then
+    echo "build-diag: the diag image patches nano-ros and zenoh-pico sources, and the" >&2
+    echo "build-diag:   installed nano-ros SDK is shared and never patched. Name a nano-ros" >&2
+    echo "build-diag:   checkout at the pinned release's commit: ISLAND_NROS_ROOT=<checkout>" >&2
+    exit 2
+fi
+NR="$ISLAND_NROS_ROOT"
 NR="$(readlink -f "$NR")"  # compile_commands.json spells real paths
 ZP="$NR/packages/rmw/zenoh/zpico-sys/zenoh-pico"
 DIR="${BOARD_DIAG_BUILD_DIR:-build-board-diag}"

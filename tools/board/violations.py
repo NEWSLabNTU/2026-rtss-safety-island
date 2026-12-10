@@ -21,7 +21,7 @@ fqn address and length). The record is never drained. This reads it by
 symbol, with the island's two arming words beside it
 (`island_monitors_armed_uptime_ms`, `island_monitors_armed_via`,
 mrm_handler_core.cpp), and decodes it with the PINNED nano-ros decoder
-(third-party/nano-ros/scripts/read-violation-record.py: layout, rule table,
+(<nano-ros SDK>/scripts/read-violation-record.py: layout, rule table,
 the fqn text out of the ELF's rodata). An endpoint the ELF cannot name is
 named from markers.json's endpoint hashes (the contract's endpoint refs).
 It replaces phase8-W31's vscan.py, which scanned RAM for (ptr, len) pairs
@@ -82,7 +82,6 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-NROS_SCRIPTS = os.path.join(ROOT, "third-party/nano-ros/scripts")
 TABLE = os.path.join(ROOT, "src/safety_island_tracing/markers.json")
 RECORD = "NROS_VIOLATION_RECORD"
 ARM_WORDS = ["island_monitors_armed_uptime_ms", "island_monitors_armed_via",
@@ -175,9 +174,28 @@ RULE_NOTE = {
 }
 
 
+def nros_sdk_root():
+    """The installed nano-ros SDK this project pins (nros-toolchain.toml):
+    `nros locate nano-ros`, run by the store's launcher ($NROS_HOME/bin/nros,
+    default ~/.nros), else the `nros` on PATH; either runs the pinned release."""
+    import shutil
+    import subprocess
+    home = os.environ.get("NROS_HOME", os.path.expanduser("~/.nros"))
+    nros = os.path.join(home, "bin", "nros")
+    if not os.access(nros, os.X_OK):
+        nros = shutil.which("nros") or nros
+    try:
+        out = subprocess.run([nros, "locate", "nano-ros"], cwd=ROOT, capture_output=True,
+                             text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"no nano-ros SDK: `nros locate nano-ros` failed ({e}); run `just setup-nros`")
+    return out.split("\t")[-1]
+
+
 def nros_decoder():
-    """The pinned nano-ros decoder module (read-violation-record.py)."""
-    path = os.path.join(NROS_SCRIPTS, "read-violation-record.py")
+    """The pinned nano-ros decoder module (read-violation-record.py), from
+    the installed SDK: nano-ros ships it there and offers no `nros` verb."""
+    path = os.path.join(nros_sdk_root(), "scripts", "read-violation-record.py")
     if not os.path.exists(path):
         sys.exit(f"violations: no {path} -- the nano-ros pin predates phase-474 I1")
     spec = importlib.util.spec_from_file_location("read_violation_record", path)

@@ -1,9 +1,95 @@
-[tool.zephyr-sdk]
-version = "0.16.8"
+[tool.corrosion]
+version = "0.6.1-nros1"
+provenance = "source"
+
+[tool.cyclonedds]
+version = "0.10.5-nros1"
 provenance = "prebuilt"
-sha256 = "cb4e4012751e4526aaf1ec1e8ab9b4ded5681e2e01711b64f7a1b519ff7dbc6a"
+sha256 = "ed8a51eac91a884f39bfff4fe824923e5edf1f9dadb4a941c99a9f080c7217d3"
+
+[tool.ninja]
+version = "1.13.2"
+provenance = "prebuilt"
+sha256 = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"
+
+[tool.zephyr-sdk]
+version = "0.16.9"
+provenance = "prebuilt"
+sha256 = "9b4b96f8df594801a84fce1aa112a84cdfcd430efc2a74229907b6421fb859a8"
 
 [tool.zephyr-sdk-1-0-1]
 version = "1.0.1"
 provenance = "prebuilt"
 sha256 = "ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb"
+
+[source.cyclonedds-src]
+commit = "05b3c9eda50a389cbcc197c24eb0e9743344cd92"
+origin = "checkout"
+
+[west.cmsis]
+revision = "4b96cbb174678dcd3ca86e11e1f24bc5f8726da0"
+
+[west.hal_rpi_pico]
+revision = "fba7162cc7bee06d0149622bbcaac4e41062d368"
+
+[west.lang-rust]
+revision = "404fcefdbab0f2711cd342a1fab9d2eda52a1ba9"
+
+[west.mbedtls]
+revision = "be1dd5b11d8f59af0ab0995985e348a429999013"
+
+[west.mcuboot]
+revision = "6127fc06a54d7a364626a96a33ae652703b505e4"
+
+[west.picolibc]
+revision = "764ef4e401a8f4c6a86ab723533841f072885a5b"
+
+[west.stm32]
+revision = "0657d9f97d973542e438f628a704f5d8ea0cdef5"
+
+[west.tinycrypt]
+revision = "1012a3ebee18c15ede5efc8332ee2fc37817670f"
+
+[system.autoware_adapi_v1_msgs]
+version = "1.9.1"
+
+[system.autoware_common_msgs]
+version = "1.11.0"
+
+[system.autoware_control_msgs]
+version = "1.11.0"
+
+[system.autoware_internal_planning_msgs]
+version = "1.12.0"
+
+[system.autoware_planning_msgs]
+version = "1.11.0"
+
+[system.autoware_vehicle_msgs]
+version = "1.11.0"
+
+[system.builtin_interfaces]
+version = "1.2.3"
+
+[system.cyclonedds]
+version = "0.10.5"
+
+[system.geometry_msgs]
+version = "4.9.2"
+
+[system.nav_msgs]
+version = "4.9.2"
+
+[system.rmw_zenoh_cpp]
+version = "0.1.10"
+
+[system.std_msgs]
+version = "4.9.2"
+
+[system.tier4_system_msgs]
+version = "0.1.0"
+
+[rust]
+release = "1.98.1"
+commit = "48a229ceaefd4985c50990b14116b6d856af0985"
+host = "x86_64-unknown-linux-gnu"

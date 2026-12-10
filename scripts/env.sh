@@ -17,66 +17,40 @@
 # Prerequisites, checked (not installed) here:
 #   * ROS 2 Humble          /opt/ros/humble
 #   * Autoware 1.5.0        /opt/autoware/1.5.0        (planning_simulator)
-#   * nano-ros checkout     $NANO_ROS_ROOT             (nros CLI + cmake pkg)
+#   * nano-ros              the installed SDK nros-toolchain.toml pins
+#                           (~/.nros, `just setup-nros`)
 #   * play_launch on PATH   installed by `just setup`  (>= 0.33.0, the CI pin)
 # Anything missing is reported; `just doctor` gives the same verdict on demand.
 
 _island_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# NANO_ROS_ROOT resolution order:
-#   1. the pinned third-party/nano-ros submodule -- THE DEFAULT, and it WINS
-#   2. a sibling ../nano-ros checkout, only if the submodule is not initialised
-#   3. an explicit env value, honoured ONLY with NANO_ROS_ALLOW_EXTERNAL_ROOT=1
-#
-# The submodule wins because the pin is what this repo is tested against and
-# what CI builds. A sibling checkout used to win, so that local nano-ros work
-# was picked up without re-pinning; the cost is that a STALE sibling silently
-# replaces the pinned tree, and the symptom does not name it. On 2026-08-24 a
-# sibling four commits behind supplied an `nros` CLI with no `profile`
-# subcommand while the west module (symlinked to the submodule) supplied cmake
-# that calls it, and the build died on `Usage: nros <COMMAND>` with nothing
-# pointing at the checkout.
-#
-# 2026-08-26: an explicit env value used to win outright (old rule 1), on the
-# theory that setting it is a deliberate act. It is not always -- a value
-# INHERITED from the shell that launched a tool is indistinguishable from one
-# typed on purpose, and this repo spent a session with `NANO_ROS_ROOT` and the
-# cmake `nano_ros_ROOT` both silently pointing at the sibling while every `just`
-# recipe printed `scripts/build/cargo.sh: <sibling>/nano-ros/...: No such
-# file or directory` and carried on. So an override now has to say so:
-#
-#     NANO_ROS_ALLOW_EXTERNAL_ROOT=1 NANO_ROS_ROOT=/path/to/checkout ...
-#
-# which cannot be inherited by accident, because nothing else sets it.
-_nros_submodule="$_island_root/third-party/nano-ros"
-_nros_sibling="$_island_root/../nano-ros"
-
-if [ -n "${NANO_ROS_ROOT:-}" ] && [ "${NANO_ROS_ALLOW_EXTERNAL_ROOT:-}" = "1" ]; then
-    echo "env: NANO_ROS_ROOT overridden on purpose -> $NANO_ROS_ROOT" >&2
-elif [ -f "$_nros_submodule/activate.sh" ]; then
-    if [ -n "${NANO_ROS_ROOT:-}" ] && [ "$NANO_ROS_ROOT" != "$_nros_submodule" ]; then
-        echo "env: ignoring inherited NANO_ROS_ROOT=$NANO_ROS_ROOT" >&2
-        echo "env:   using the pinned submodule instead: $_nros_submodule" >&2
-        echo "env:   (set NANO_ROS_ALLOW_EXTERNAL_ROOT=1 to override deliberately)" >&2
-    fi
-    NANO_ROS_ROOT="$_nros_submodule"
-elif [ -f "$_nros_sibling/activate.sh" ]; then
-    NANO_ROS_ROOT="$(cd "$_nros_sibling" && pwd)"
-    echo "env: submodule not initialised -- falling back to sibling $NANO_ROS_ROOT" >&2
-    echo "env: run 'git submodule update --init third-party/nano-ros' to use the pin" >&2
-else
-    NANO_ROS_ROOT="$_nros_submodule"
+# nano-ros is an INSTALLED SDK (this project is a nano-ros user project): the
+# store's launcher, $NROS_HOME/bin/nros (default ~/.nros), runs the release
+# nros-toolchain.toml pins, and every nano-ros path is asked of it (`nros
+# locate nano-ros`). A shell that sourced a nano-ros CHECKOUT's activate.sh
+# carries that checkout in NANO_ROS_ROOT, NROS_REPO_DIR and cmake's
+# nano_ros_ROOT, and its tools first on PATH; all of that is dropped here, so
+# nothing this environment runs can pick up a tree nobody named.
+unset NANO_ROS_ROOT NROS_REPO_DIR nano_ros_ROOT FREERTOS_CONFIG_DIR NETX_CONFIG_DIR \
+      THREADX_CONFIG_DIR NROS_ESP_IDF_ENV_SHIM NROS_ESP_IDF_WORKSPACE
+_nros_home="${NROS_HOME:-$HOME/.nros}"
+PATH="$(
+    printf '%s' "$PATH" | tr ':' '\n' | awk '
+        index($0, "/nano-ros/") == 0 { print }   # drop any nano-ros checkout entry
+    ' | paste -sd:
+)"
+case ":$PATH:" in
+    *":$_nros_home/bin:"*) ;;
+    *) PATH="$_nros_home/bin:$PATH" ;;
+esac
+export PATH
+if ! command -v nros >/dev/null; then
+    echo "env: MISSING nano-ros (no nros in $_nros_home/bin) -- run: just setup-nros" >&2
 fi
-unset _nros_submodule _nros_sibling
-export NANO_ROS_ROOT
-
-# `nano_ros_ROOT` is cmake's find_package(nano_ros) hint, and it is a SEPARATE
-# footgun from the one above: cmake honours it over CMAKE_PREFIX_PATH, so a
-# stale value silently resolves the cmake package to a different checkout than
-# NANO_ROS_ROOT resolves the CLI to -- the two halves of one build disagreeing
-# with no diagnostic. Set again after activate.sh, which also writes it.
-export nano_ros_ROOT="$NANO_ROS_ROOT"
-
+unset _nros_home
+# The board package in src/: `nros setup` and `nros setup board` reach a
+# workspace board only through this (the justfile exports the same).
+export NROS_EXTRA_BOARD_PATH="$_island_root/src"
 # RViz has to land somewhere -- the demo box runs TurboVNC on :1 (`vncserver :1`).
 export VNC_DISPLAY="${VNC_DISPLAY:-:1}"
 export DISPLAY="${DISPLAY:-$VNC_DISPLAY}"
@@ -101,42 +75,6 @@ case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) [ -d "$HOME/.local/bin" ] && export PATH="$HOME/.local/bin:$PATH" ;;
 esac
-
-# -- nano-ros (nros CLI, SDK paths) ------------------------------------------
-#
-# Scrub a FOREIGN activation before layering ours on top. `activate.sh` is not
-# idempotent across roots: sourcing the sibling's copy exports NROS_REPO_DIR,
-# nano_ros_ROOT and three RTOS config dirs, and PREPENDS that root's
-# `scripts/bin`, `third-party/ninja` and `third-party/make` to PATH. Re-sourcing
-# ours re-exports the variables but cannot un-prepend the paths, so a stale
-# `nros` binary keeps winning `command -v` while every variable says otherwise.
-# That is the 2026-08-26 failure: NANO_ROS_ROOT alone was never the problem.
-#
-# So: drop PATH entries under ANY nano-ros root that is not the chosen one, and
-# unset what activate.sh derives so it re-derives against the right root.
-if [ -f "$NANO_ROS_ROOT/activate.sh" ]; then
-    PATH="$(
-        printf '%s' "$PATH" | tr ':' '\n' | awk -v keep="$NANO_ROS_ROOT" '
-            index($0, "/nano-ros/") == 0 { print; next }   # unrelated entry
-            index($0, keep "/") == 1     { print }         # ours, keep it
-        ' | paste -sd:
-    )"
-    export PATH
-    unset NROS_REPO_DIR nano_ros_ROOT FREERTOS_CONFIG_DIR NETX_CONFIG_DIR \
-          THREADX_CONFIG_DIR NROS_ESP_IDF_ENV_SHIM NROS_ESP_IDF_WORKSPACE
-    source "$NANO_ROS_ROOT/activate.sh" >/dev/null 2>&1
-    export nano_ros_ROOT="$NANO_ROS_ROOT"
-else
-    echo "env: MISSING nano-ros checkout at $NANO_ROS_ROOT (set NANO_ROS_ROOT)" >&2
-fi
-
-# nano-ros phase-484 W1 (RFC-0103 D6): NANO_ROS_ROOT is no longer an
-# ENVIRONMENT name. nano-ros's cmake package refuses to configure while it is
-# exported, and NROS_REPO_DIR (which activate.sh exports) is the one name for
-# the root. Keep the shell variable for this file's consumers, export the new
-# name for the same tree, and stop exporting the old one.
-export NROS_REPO_DIR="$NANO_ROS_ROOT"
-export -n NANO_ROS_ROOT
 
 # The island links the nano-ros SDK CycloneDDS, never the ROS one (a sourced
 # ROS env otherwise shadows the SDK lib at runtime -- porting-notes env entry).

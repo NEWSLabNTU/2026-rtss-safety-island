@@ -40,6 +40,26 @@ default_launch = "safety_island.launch.xml"
 # `nros_cpp_declare_param`, and failed to link (at the pin 43fc1c2f too).
 # P4 adds the E2E integrity layer (nano-ros RFC-0028): "safety".
 features = ["params"]
+# The node interfaces a stock ROS 2 node carries (the six parameter services,
+# /rosout and the use_sim_time switch) are capability axes nano-ros adds to
+# every image unless it opts out (`node_interfaces = "stock"`, the default).
+# The island opts out of all three: the parameter services for the reasons
+# above, and the board's pthread pools and RAM are sized without them
+# (src/zephyr_entry/boards/mr_canhubk3_s32k344.conf). "none" also drops the
+# /rosout publisher; the switch has no per-axis form.
+node_interfaces = "none"
+
+# No census: nano-ros builds a board image against a census (a host run
+# of the same components) taken on a HOST image of the bringup. Declaring
+# one (`[image.linux] board = "linux"`, src/native_entry) makes nano-ros
+# resolve this bringup's model for `posix`, and the contract's supervised
+# budgets (`mechanism: timer`, realized in safety_island.system.zephyr.yaml)
+# then have no platform file there: the resolve refuses with
+# realization-unstated and supervised-fit. A posix platform file would
+# state a tick nano-ros does not implement on the host. So the board images
+# build without a census, and every build says so.
+[census]
+on_missing = "warn"
 
 # ── Components — uncommented as ports land ─────────────────────────────────
 [[component]]
@@ -111,7 +131,14 @@ name = "mrm_handler"
 [image.zephyr]
 rmw = "zenoh"
 domain_id = 10
-board = "zephyr"
+# The board package in src/nros_board_mr_canhubk3_s32k344 (nano-ros ships no
+# descriptor for the MR-CANHUBK344).
+board = "mr-canhubk3-s32k344"
+# The transport: zenoh over the DCD-LZ UART, no IP stack
+# (src/zephyr_entry/snippets/island-serial, which says why). A conf fragment
+# and an overlay, in the entry package, applied as EXTRA_CONF_FILE and
+# EXTRA_DTC_OVERLAY_FILE.
+os_config = ["snippets/island-serial/serial.conf", "snippets/island-serial/serial.overlay"]
 # RFC-0085 D4: a Zephyr image NAMES its entry package. Derivation from the
 # image id gives the same answer; naming it keeps src/native_sim_entry from
 # ever being a candidate for this block.
@@ -123,17 +150,26 @@ entry = "zephyr_entry"
 # (nano-ros phase-484 W8) and takes them as knob tables. The values are
 # unchanged.
 
-[image.zephyr.knobs.zephyr]
+[image.zephyr.knobs.memory]
 # 2026-10-25 memory trim: the boot record of p2618-pb (nano-ros 4f545011ff)
 # read peak 67,624 B and named 91,688 as the floor-keeping minimum
 # (peak + 24,576 floor - 512 slab); rounded up to 1 KiB.
 # 2026-11-06: the scenario-world-bridge CARLA acts (demo dc48871) read peak
 # 68,456 B (act b), which left 24,216 B spare at 92,160 and refused the
 # floor; 94,208 (+2 KiB) leaves 26,264 B, about 1.7 KB above it.
-heap_size = 94208
+heap_bytes = 94208
 
 [image.zephyr.knobs.zenoh]
-graph_cache_size = 4096
+link_udp_multicast = false
+link_udp_unicast = false
+link_tcp = false
+lease_ms = 60000
+serial_fifo_watermark = true
+serial_uart_async = true
+serial_tcm = true
+serial_tx_ring_bytes = 4096
+serial_rx_ring_bytes = 4096
+graph_cache_bytes = 4096
 # Off, as snippets/island-ethernet stated it until the same pin refused the
 # Kconfig line there (its reason is beside the old line). The serial image
 # derives off already, so the gate image's value does not change.
@@ -149,14 +185,19 @@ max_violations = 8
 # storage the entry relocates there (src/zephyr_entry/CMakeLists.txt).
 # `ros2 param describe` answers with an empty description.
 [image.zephyr.knobs.params]
-max_param_description_len = 0
+max_description_bytes = 0
 
 # The Zephyr family; the concrete board is west's `-b mps2/an385`
 # (`just qemu-build`), resolved through nano-ros's board catalog.
 [image.qemu]
 rmw = "zenoh"
 domain_id = 10
-board = "zephyr"
+# nano-ros's own board for Zephyr's mps2/an385 under QEMU.
+board = "mps2-an385-zephyr"
+# The transport: zenoh over the LAN9118 through QEMU's user network
+# (src/qemu_entry/snippets/qemu-ethernet, which says why). `just qemu-run`
+# maps 10.0.2.100:7447 to that run's own router (guestfwd).
+os_config = ["snippets/qemu-ethernet/ethernet.conf"]
 # RFC-0085 D4: a Zephyr image NAMES its entry package, which keeps the two
 # other entries from ever being a candidate for this block.
 entry = "qemu_entry"
@@ -167,11 +208,12 @@ entry = "qemu_entry"
 # phase10-B3 refused them there. Values unchanged; the reasons stay beside
 # the old lines. `just trace-qemu-build` still raises the heap to 1 MiB for
 # one build (-DNROS_OVERRIDE_ZEPHYR_HEAP_SIZE, just/emulation.just).
-[image.qemu.knobs.zephyr]
-heap_size = 106496
+[image.qemu.knobs.memory]
+heap_bytes = 106496
 
 [image.qemu.knobs.zenoh]
-graph_cache_size = 4096
+lease_ms = 60000
+graph_cache_bytes = 4096
 graph_discovery = false
 
 [image.qemu.knobs.executor]
@@ -193,3 +235,53 @@ entry = "native_sim_entry"
 # nano-ros pin of phase10-B3 refused it there (RFC-0103 D2a). Value unchanged.
 [image.native_sim.knobs.executor]
 max_violations = 8
+
+# The Cyclone domain and the compile-time Cyclone profile (env CYCLONEDDS_URI
+# never reaches zephyr.exe), Kconfig lines in src/native_sim_entry/
+# prj-cyclonedds.conf until nano-ros retired those spellings; the reasons
+# for both values stay there. Single-quoted XML attributes, as before.
+[image.native_sim.knobs.cyclonedds]
+domain_id = 10
+config_xml = "<CycloneDDS><Domain Id='any'><General><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>120</MaxAutoParticipantIndex><Peers><Peer Address='127.0.0.1'/></Peers></Discovery><Sizing><ReceiveBufferSize>64 KiB</ReceiveBufferSize><ReceiveBufferChunkSize>16 KiB</ReceiveBufferChunkSize></Sizing><Threads><Thread Name='dq.builtins'><StackSize>64 KiB</StackSize></Thread></Threads><Tracing><Verbosity>warning</Verbosity><OutputFile>stdout</OutputFile></Tracing></Domain></CycloneDDS>"
+
+# The island's wall clock from scripts/sntp-server.py (phase8-W18): the
+# reason is beside the SNTP lines in src/native_sim_entry/prj.conf.
+[image.native_sim.knobs.clock]
+source = "sntp"
+
+[image.native_sim.knobs.sntp]
+timeout_ms = 3000
+server = "127.0.0.1:12323"
+
+[image.native_sim.knobs.monitor]
+arm_on_call = true
+
+[image.native_sim.knobs.trace]
+timer_every = 10
+takes = true
+callbacks = true
+
+[image.native_sim.knobs.violation]
+drain_report = true
+
+[image.qemu.knobs.zephyr]
+task_stack_bytes = 8192
+task_slots = 5
+
+[image.qemu.knobs.boot]
+report = true
+
+[image.zephyr.knobs.zephyr]
+task_stack_bytes = 4096
+task_slots = 5
+
+[image.zephyr.knobs.boot]
+report = true
+
+[image.zephyr.knobs.monitor]
+arm_on_call = true
+
+[image.zephyr.knobs.trace]
+timer_every = 10
+takes = true
+callbacks = true

@@ -111,11 +111,34 @@ SERIAL_FIELDS = ["rx_bytes", "rx_frames", "rx_bad_frames", "rx_partial", "overru
 SERIAL_ERRORS = ["rx_bad_frames", "overruns", "ring_overflows", "framing_errors", "noise_errors",
                  "parity_errors"]
 BOOTREC = "NROS_BOOT_REPORT"
-BOOTREC_TOOL = os.path.join(ROOT, "third-party/nano-ros/scripts/read-boot-report.py")
+# nano-ros's boot-report reader: in the installed SDK (bootrec_tool()).
 # src/zephyr_entry/src/assert_record.c, `struct island_assert_record`, all 32-bit
 ASSERT = "island_assert_record"
 ASSERT_FIELDS = ["magic", "count", "file", "line", "uptime_ms", "in_isr", "nested_file", "nested_line"]
 ASSERT_MAGIC = 0x54525341
+
+
+def nros_sdk_root():
+    """The installed nano-ros SDK this project pins (nros-toolchain.toml):
+    `nros locate nano-ros`, run by the store's launcher ($NROS_HOME/bin/nros,
+    default ~/.nros), else the `nros` on PATH; either runs the pinned release."""
+    import shutil
+    import subprocess
+    home = os.environ.get("NROS_HOME", os.path.expanduser("~/.nros"))
+    nros = os.path.join(home, "bin", "nros")
+    if not os.access(nros, os.X_OK):
+        nros = shutil.which("nros") or nros
+    try:
+        out = subprocess.run([nros, "locate", "nano-ros"], cwd=ROOT, capture_output=True,
+                             text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"no nano-ros SDK: `nros locate nano-ros` failed ({e}); run `just setup-nros`")
+    return out.split("\t")[-1]
+
+
+def bootrec_tool():
+    """nano-ros's boot-report reader, shipped in the SDK; no `nros` verb runs it."""
+    return os.path.join(nros_sdk_root(), "scripts", "read-boot-report.py")
 
 
 def serial_decode(blob):
@@ -147,7 +170,7 @@ def serial_text(end, pre=None):
 def bootrec_text(elf, dump):
     """bootrec.txt: the pinned decoder's report of the dump (it prints the
     heap at FirstSpin and the running peak, and the arena use)."""
-    r = subprocess.run([sys.executable, BOOTREC_TOOL, elf, dump], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, bootrec_tool(), elf, dump], capture_output=True, text=True)
     out = r.stdout + "".join(l + "\n" for l in r.stderr.splitlines() if "self-test" not in l)
     return out if out.strip() else f"read-boot-report.py exit {r.returncode}, no output\n"
 

@@ -45,41 +45,33 @@ The host side's own prerequisites (rmw_zenoh_cpp 0.1.10, Docker, pyserial,
 the serial adapter, an X display) are in
 rtss-work-2026-demo:docs/demo-runbook.md section 1.
 
-## 2. Clone and submodules
+## 2. Clone
 
 ```sh
 git clone https://github.com/NEWSLabNTU/2026-rtss-safety-island.git
 cd 2026-rtss-safety-island
-git submodule update --init third-party/nano-ros
-git -C third-party/nano-ros submodule update --init \
-    packages/cli/third-party/play_launch packages/rmw/zenoh/zpico-sys/zenoh-pico
 ```
 
-Not `--recursive`: that also clones nano-ros's PX4, NuttX, Cyclone, XRCE and
-QEMU trees, none of which this build reads. The nano-ros clone is large (it
-took over 20 min from GitHub here; `--reference <an existing nano-ros
-clone>` makes it seconds).
+No submodules: nano-ros is an installed SDK (section 3).
 
-## 3. The nano-ros tools
+## 3. nano-ros
 
 ```sh
-scripts/ienv.sh '(cd third-party/nano-ros && just setup-cli)'
-scripts/ienv.sh '(cd third-party/nano-ros && just setup-launch-resolve)'
+scripts/ienv.sh 'just setup-nros'
 ```
 
-About a minute with a warm sccache. Re-run both after any change of the
-nano-ros pin or of its play_launch submodule; `just doctor` says which.
+This repository is a nano-ros user project. `nros-toolchain.toml` pins the
+release, a dated nightly (`version = "nightly-<date>"`, tag
+`nros-nightly-<date>`; never the rolling `nros-nightly`). `just setup-nros`
+installs it into the store (`~/.nros/sdk/nros/<version>`) with that
+release's own `install.sh --version`, then runs `nros setup --workspace .`,
+which provisions the toolchains and sources the images name (the Zephyr SDK,
+Cyclone DDS, zenoh-pico, ...). Any installed `nros` runs the pinned release
+in this directory (`nros pin` says which). Moving the pin is an edit of
+`nros-toolchain.toml` (or `nros pin`), then `just setup-nros`.
 
-- After `setup-launch-resolve` the doctor warns that play_launch has a
-  modified `src/ros-launch-resolve/parser/Cargo.lock`. Harmless at this pin
-  (nano-ros issue 1863, fixed after it); `git -C
-  third-party/nano-ros/packages/cli/third-party/play_launch checkout
-  src/ros-launch-resolve/parser/Cargo.lock` clears it.
-- Build and check the resolver in the same locale. At this pin its
-  freshness stamp sorts in the caller's locale, so a resolver built under
-  `C.UTF-8` (what `scripts/ienv.sh` sets) reads STALE to
-  `check-launch-resolve-fresh.sh` under `en_US.UTF-8` (nano-ros issue 1869,
-  fixed after this pin). `just doctor` accepts either.
+A nightly's assets are deleted after about 30 days; a pin older than that
+cannot be installed on a fresh host, so move it before then.
 
 ## 4. play_launch and the doctor
 
@@ -95,8 +87,8 @@ version. A source build instead of the package index:
 `PLAY_LAUNCH_REPO=<checkout> just setup-play-launch force`.
 
 `just doctor` ends in `doctor: OK (...)`. Its findings each name their
-command, in order: the nano-ros pin, the nested submodules, `setup-cli`,
-`setup-launch-resolve`, play_launch, cmake, GNU parallel, ROS, Autoware. Two
+command, in order: the nano-ros pin (installed or not), cmake, ROS,
+Autoware, play_launch. Two
 warnings do not fail it: no X server, and the real-time limit of the host gate
 (rtss-work-2026-demo:docs/demo-runbook.md section 4).
 
@@ -108,9 +100,14 @@ scripts/ienv.sh 'just board-doctor'
 ```
 
 `board-setup` provisions into the shared nros store (`~/.nros`): the Zephyr
-4.4 west workspace and its py3.12 venv (`.venv312`, made with uv), the
-Zephyr SDK 1.0.1 and its installer, hal_nxp at the revision Zephyr's
-`west.yml` names, and this repo's `patches/zephyr/0001` (DTCM relocation).
+4.4 west workspace with nano-ros's patch set for the board (`nros setup board
+mr-canhubk3-s32k344 [--init]`), the Zephyr SDK 1.0.1 and its installer,
+hal_nxp at the revision Zephyr's `west.yml` names, and this repo's
+`patches/zephyr/0001` (DTCM relocation). West on the 4.4 line needs Python
+>= 3.12: the recipes put the workspace's `.venv312` first on PATH, and a host
+whose python3 is older needs that venv (`uv venv --python 3.12
+~/.nros/workspaces/zephyr/4.4/.venv312` and west's requirements into it),
+which nothing in nano-ros's user CLI creates.
 Idempotent: on a provisioned host it takes seconds; re-run it after any
 `west update`. `board-doctor` should end with `[OK] one ROS domain
 everywhere: 10` and show the probe.

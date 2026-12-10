@@ -42,6 +42,13 @@ A yielded park (phase-521 W8, `park_yielded`) returns between phase 2 and 3
 and closes no interval cleanly; the island's levels are k_threads and do not
 yield.
 
+**Which nano-ros tree.** The island builds against an installed nano-ros
+SDK, which every project on the host shares and nothing patches. The diag
+image therefore needs a nano-ros checkout at the pinned release's commit
+(`nros version` names it), named on purpose:
+`ISLAND_NROS_ROOT=<checkout> just board-build-diag`. The patches go into that
+checkout and its zenoh-pico submodule.
+
 **Which zenoh-pico tree.** nano-ros resolves zenoh-pico at configure time
 (`nros locate zenoh-pico --why`): a clean submodule at its pin loses to the
 shared store copy `~/.nros/sources/zenoh-pico/<pin>`, which is what a normal
